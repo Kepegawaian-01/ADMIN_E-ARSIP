@@ -1,0 +1,1406 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Operator E-Arsip Unified Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Poppins:wght@700;800&family=Orbitron:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body { background-color: #0f0a20; font-family: 'Inter', sans-serif; overflow-x: hidden; }
+        #bg-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; }
+        .glass-panel { background: rgba(25, 26, 58, 0.5); backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37); }
+        .text-gradient { background: linear-gradient(90deg, #6a82fb 0%, #16a34a 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+        ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-track { background: #1a1a3a; } ::-webkit-scrollbar-thumb { background: #4a4a6a; border-radius: 4px; } ::-webkit-scrollbar-thumb:hover { background: #6a6a8a; }
+        .modal { transition: opacity 0.25s ease; } .modal-content { transition: transform 0.25s ease; }
+        [x-cloak] { display: none !important; }
+
+        /* Custom Styles for Status Indicators */
+        .status-badge { display: inline-flex; align-items: center; padding: 0.25rem 0.5rem; border-radius: 0.5rem; font-size: 0.75rem; font-weight: 500; }
+        .status-complete { background-color: #10b98120; color: #10b981; } /* Hijau Muda */
+        .status-missing { background-color: #ef444420; color: #ef4444; } /* Merah Muda */
+        .status-icon { width: 1rem; height: 1rem; margin-right: 0.25rem; }
+        
+        .download-list-item { background-color: #1a1f3a; border-left: 4px solid #60a5fa; }
+        .download-list-item:hover { background-color: #252a44; }
+        
+        .detail-label-white { color: white; } /* Untuk label di modal detail kelengkapan */
+
+        /* Style for calendar in modal */
+        .calendar-container {
+            background: #1a1f3a; border: 1px solid #333; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); padding: 10px;
+        }
+        .calendar-header {
+            display: flex; justify-content: space-between; align-items: center; color: white; margin-bottom: 10px;
+        }
+        .calendar-nav-btn {
+            padding: 5px 10px; background: #3f3f46; border-radius: 4px; cursor: pointer; color: white; font-weight: bold;
+        }
+        .calendar-grid {
+            display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; text-align: center;
+        }
+        .calendar-day-name {
+            color: #9ca3af; font-size: 0.75rem;
+        }
+        .calendar-day {
+            padding: 8px; border-radius: 4px; color: white; cursor: pointer; transition: background-color 0.2s; font-size: 0.875rem;
+        }
+        .calendar-day:not(.empty):hover {
+            background-color: #3b82f6;
+        }
+        .calendar-day.today {
+            background-color: #10b981; font-weight: bold;
+        }
+        .calendar-day.selected {
+            background-color: #3b82f6; font-weight: bold; border: 2px solid #60a5fa;
+        }
+        .calendar-day.empty {
+            visibility: hidden;
+        }
+    </style>
+    
+    <script>
+        function app() {
+            return {
+                // Konfigurasi Apps Script (Asumsi sama dengan file E-Arsip)
+                APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwh3JtZSLjcAVJGuHiCwlFjW1M6Fbgpx8yDYo6PnE6KBsp6rWXDfGQ0HJc9kxIiEkZY/exec',
+
+                // ATASAN KHUSUS
+                DR_SURIANTO_NIP: '197208221995031001', 
+                DR_SURIANTO_NAME: 'Dr. SURIANTO, A.Md.I.P., S.Pd., M.M.',
+
+                // GLOBAL STATE
+                loading: false,
+                allPegawai: [], // Data NIP dan Nama dari Sheets (ringkasan)
+                allUserData: [], // Data detail semua pegawai (dari Apps Script doGet)
+                allPangkat: [],
+                eselonPegawai: [], // Pegawai yang memiliki eselon (untuk dropdown atasan)
+                isModalOpen: null,
+                previewUrl: '', 
+
+                // --- STATE UNTUK MANAJEMEN ---
+                activeMode: 'manage', // 'manage' atau 'check'
+                searchManageQuery: '', // Search untuk mode manajemen
+                selectedPegawaiNip: null, // NIP pegawai yang sedang dilihat/diedit
+                currentPegawaiDetail: null, // Detail pegawai yang sedang ditampilkan
+                editData: { field: '', value: '', tmtValue: '' }, editError: '', editSuccess: '',
+                upload: { 
+                    file: null, key: '', customLabel: '', error: '', success: '', 
+                    year: new Date().getFullYear(), education: 'S1', otherType: 'KTP',
+                    newPangkat: '', newTmtPangkat: '',
+                    newJabatan: '', newTmtJabatan: '',
+                    pakType: 'Integrasi'
+                },
+                photo: { file: null, preview: null, error: '', success: '' }, // Ditambahkan
+                passwords: { old: '', new: '', confirm: ''}, passwordError: '', passwordSuccess: '', // Ditambahkan
+                deleteTarget: { key: null, link: null, label: null },
+                calendar: { isOpen: false, target: null, month: new Date().getMonth(), year: new Date().getFullYear() },
+                
+                // --- STATE UNTUK CHECK KELENGKAPAN ---
+                searchCheckQuery: '', // Search untuk mode cek kelengkapan
+                selectedPegawaiNips: [], // NIP yang dipilih untuk diproses
+                activeProcess: 'KP', // 'KP' atau 'KGB'
+                selectedPegawaiDetails: [], 
+                downloadLinks: [], 
+                selectedDetailNip: null, 
+
+                // KONSTANTA
+                biodataLabels: { "Nama": "Nama Lengkap", "NIP": "NIP", "Tempat Lahir": "Tempat Lahir", "Tgl Lahir": "Tanggal Lahir", "Jenis Kelamin": "Jenis Kelamin", "Agama": "Agama", "Golongan": "Pangkat/Golongan", "Jabatan": "Jabatan", "Eselon": "Eselon", "TMT Pensiun": "TMT Pensiun", "Telepon": "No. Telepon", "Email Pribadi": "Email", "FOTO": "Foto" },
+                editableFields: ["Nama", "Tempat Lahir", "Golongan", "Jabatan", "Agama", "Telepon", "Email Pribadi", "Eselon"],
+                icons: { "NIP": "hash", "Nama": "user", "Tempat Lahir": "map-pin", "Tgl Lahir": "calendar", "Jenis Kelamin": "users", "Golongan": "award", "Jabatan": "briefcase", "Eselon": "building", "Agama": "book-open", "Telepon": "phone", "Email Pribadi": "at-sign", "TMT Pensiun": "user-check" },
+                otherDocTypes: ['KTP', 'KK', 'Akta Lahir', 'Karis/Karsu', 'NPWP', 'Karpeg', 'BPJS', 'SK Kenaikan Pangkat Sebelumnya', 'SK Jabatan Sebelumnya', 'Lainnya'],
+                educationLevels: ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'],
+                years: [2026, 2025, 2024, 2023],
+                pakTypes: ['Integrasi', 'Konvensional', 'Konversi', 'Lainnya'],
+                
+                berkasTetap: [
+                    { label: 'SK CPNS', key: 'SK CPNS', isSingle: true }, 
+                    { label: 'SK PNS', key: 'SK PNS', isSingle: true },
+                    { label: 'Tanda Tangan Digital', key: 'TANDA TANGAN', isSingle: true },
+                    { label: 'SK Kenaikan Pangkat Terakhir', key: 'SK KENAIKAN PANGKAT', isSingle: false }, 
+                    { label: 'SK Jabatan Terakhir', key: 'SK JABATAN', isSingle: false }, 
+                    { label: 'Ijazah', key: 'IJAZAH', isSingle: false },
+                    { label: 'KGB', key: 'KGB', isSingle: false },
+                    { label: 'SKP', key: 'SKP', isSingle: false },
+                    { label: 'SPP', key: 'SURAT PERNYATAAN PELANTIKAN', isSingle: true },
+                    { label: 'PAK', key: 'PENETAPAN ANGKA KREDIT', isSingle: false }
+                ],
+                // ... processRequirements tetap sama
+
+                processRequirements: {
+                    KP: [
+                        { label: 'SK CPNS', key: 'SK CPNS', multi: false },
+                        { label: 'SK PNS', key: 'SK PNS', multi: false },
+                        { label: 'SK Pangkat Terakhir', key: 'SK KENAIKAN PANGKAT', multi: true, prefix: 'SK KP -' },
+                        { label: 'SK Jabatan Terakhir', key: 'SK JABATAN', multi: true, prefix: 'SK Jabatan -' },
+                        { label: 'SKP 2023', key: 'SKP 2023', multi: true, prefix: 'SKP 2023' },
+                        { label: 'SKP 2024', key: 'SKP 2024', multi: true, prefix: 'SKP 2024' },
+                        { label: 'SKP 2025', key: 'SKP 2025', multi: true, prefix: 'SKP 2025' },
+                        { label: 'SPP', key: 'SURAT PERNYATAAN PELANTIKAN', multi: false },
+                        { label: 'PAK Integrasi', key: 'PAK Integrasi', multi: true, prefix: 'PAK - Integrasi' },
+                        { label: 'PAK Konvensional', key: 'PAK Konvensional', multi: true, prefix: 'PAK - Konvensional' },
+                        { label: 'PAK Konversi', key: 'PAK Konversi', multi: true, prefix: 'PAK - Konversi' },
+                        { label: 'SK Jabatan Atasan Langsung', key: 'SK JABATAN ATASAN', multi: true, prefix: 'SK Jabatan -' }, 
+                    ],
+                    KGB: [
+                        { label: 'SK CPNS', key: 'SK CPNS', multi: false },
+                        { label: 'SK PNS', key: 'SK PNS', multi: false },
+                        { label: 'SK Pangkat Terakhir', key: 'SK KENAIKAN PANGKAT', multi: true, prefix: 'SK KP -' },
+                        { label: 'SK KGB Terakhir', key: 'KGB', multi: true, prefix: 'KGB ' },
+                        { label: 'SKP 2023', key: 'SKP 2023', multi: true, prefix: 'SKP 2023' },
+                        { label: 'SKP 2024', key: 'SKP 2024', multi: true, prefix: 'SKP 2024' },
+                        { label: 'SKP 2025', key: 'SKP 2025', multi: true, prefix: 'SKP 2025' },
+                    ]
+                },
+
+
+                init() {
+                    this.loadPegawaiData();
+                    this.$watch('selectedPegawaiNip', () => this.refreshCurrentPegawaiDetail());
+                },
+                
+                // --- UTILITY FUNCTIONS ---
+
+                // GETTERS untuk Kalender (Memperbaiki ReferenceError)
+                get calendarDisplayMonth() { return new Date(this.calendar.year, this.calendar.month).toLocaleString('id-ID', { month: 'long', year: 'numeric' }); },
+                get calendarDays() {
+                    const days = []; const date = new Date(this.calendar.year, this.calendar.month, 1);
+                    const firstDay = date.getDay(); const daysInMonth = new Date(this.calendar.year, this.calendar.month + 1, 0).getDate();
+                    const today = new Date(); 
+                    
+                    let selectedDateStr = '';
+                    if (this.calendar.target === 'tmtEdit') selectedDateStr = this.editData.tmtValue;
+                    else if (this.calendar.target === 'tmtPangkat') selectedDateStr = this.upload.newTmtPangkat;
+                    else if (this.calendar.target === 'tmtJabatan') selectedDateStr = this.upload.newTmtJabatan;
+                    
+                    const selectedDate = selectedDateStr ? new Date(selectedDateStr + 'T00:00:00') : null;
+                    
+                    for (let i = 0; i < firstDay; i++) { days.push({ empty: true }); }
+                    for (let i = 1; i <= daysInMonth; i++) {
+                        const isToday = i === today.getDate() && this.calendar.month === today.getMonth() && this.calendar.year === today.getFullYear();
+                        const isSelected = selectedDate && i === selectedDate.getDate() && this.calendar.month === selectedDate.getMonth() && this.calendar.year === selectedDate.getFullYear();
+                        days.push({ day: i, isToday, isSelected });
+                    }
+                    return days;
+                },
+                
+                async loadPegawaiData() {
+                    this.loading = true;
+                    try {
+                        const response = await fetch(this.APPS_SCRIPT_URL);
+                        const result = await response.json();
+                        if (result.success) {
+                            this.allPegawai = result.pegawai;
+                            this.allUserData = result.allUserData || []; 
+                            this.allPangkat = result.pangkat || [];
+                            
+                            this.eselonPegawai = this.allUserData.filter(u => u.Eselon && u.Eselon.trim() !== '');
+
+                            const existingSurianto = this.eselonPegawai.find(e => e.NIP === this.DR_SURIANTO_NIP);
+                            if (!existingSurianto) {
+                                const suriantoDetail = this.allUserData.find(u => u.NIP === this.DR_SURIANTO_NIP);
+                                const specialAtasan = suriantoDetail || { 
+                                    NIP: this.DR_SURIANTO_NIP, 
+                                    Nama: this.DR_SURIANTO_NAME, 
+                                    Eselon: 'III.a', 
+                                    Jabatan: 'Kepala Balai' 
+                                };
+                                this.eselonPegawai.unshift(specialAtasan);
+                            }
+                        } else {
+                            console.error('Apps Script Error:', result.message);
+                            alert('Gagal memuat data pegawai: ' + result.message);
+                        }
+                    } catch (error) {
+                        console.error('Fetch Error:', error);
+                        alert('Gagal terhubung ke Apps Script. Pastikan URL dan Deployment sudah benar.');
+                    } finally {
+                        this.loading = false;
+                        this.$nextTick(() => lucide.createIcons());
+                    }
+                },
+                
+                refreshCurrentPegawaiDetail() {
+                    // Diperlukan di mode manage untuk menampilkan data pegawai yang dipilih
+                    this.currentPegawaiDetail = this.allUserData.find(u => u.NIP === this.selectedPegawaiNip) || null;
+                    this.$nextTick(() => lucide.createIcons());
+                },
+
+                formatDate(dateString) { 
+                    if (!dateString || dateString.trim() === '' || dateString.toLowerCase() === 'invalid date') return '-'; 
+                    if (dateString.length >= 10 && dateString.includes('-')) { 
+                        const date = new Date(dateString);
+                        if (!isNaN(date)) {
+                            // Format dd mmmm yyyy untuk tampilan biodata yang tidak perlu diolah lagi
+                            return date.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' });
+                        }
+                    }
+                    return dateString; // Jika sudah berformat 'dd mmmm yyyy' dari Sheets
+                },
+                
+                // Getter untuk mengambil link dokumen tunggal di mode Manage (Memperbaiki masalah update)
+                getSingleDocLink(key) {
+                    if (!this.currentPegawaiDetail) return null;
+                    return this.currentPegawaiDetail[key] || null;
+                },
+
+                formatDateForInput(dateString) { if (!dateString) return ''; const date = new Date(dateString); if (isNaN(date.getTime())) return ''; return date.toISOString().split('T')[0]; },
+                
+                openModal(id) {
+                    this.isModalOpen = id;
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                closeModal() { 
+                    this.isModalOpen = null; 
+                    this.calendar.isOpen = false; 
+                    this.upload.error = ''; this.upload.success = '';
+                    this.editError = ''; this.editSuccess = '';
+                    this.passwordError = ''; this.passwordSuccess = ''; // Ditambahkan
+                    this.photo.error = ''; this.photo.success = ''; // Ditambahkan
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                openPreviewModal(url) {
+                    let fileId = '';
+                    try {
+                        const urlObj = new URL(url);
+                        const urlParams = urlObj.searchParams;
+                        fileId = urlParams.get('id');
+                    } catch (e) {
+                         const match = url.match(/id=([a-zA-Z0-9_-]+)/);
+                         if (match) fileId = match[1];
+                    }
+
+                    if (fileId) {
+                        this.previewUrl = `https://drive.google.com/file/d/${fileId}/preview`;
+                    } else {
+                        this.previewUrl = url.replace('/uc?id=', '/preview?id=');
+                    }
+                    this.openModal('previewFileModal');
+                },
+                
+                // --- ACTIONS FOR MANAGE MODE ---
+                
+                openManageView(pegawai) {
+                    this.selectedPegawaiNip = pegawai.NIP;
+                    this.refreshCurrentPegawaiDetail();
+                    this.currentPegawaiDetail = this.allUserData.find(u => u.NIP === pegawai.NIP) || null;
+                },
+
+                openUploadChoiceModal(key, detail = this.currentPegawaiDetail) {
+                     // Inisialisasi semua data yang mungkin dibutuhkan saat membuka modal konfigurasi
+                    this.upload = { 
+                        file: null, key: key, customLabel: '', error: '', success: '', 
+                        year: new Date().getFullYear(), education: 'S1', otherType: 'KTP',
+                        newPangkat: detail.Golongan || '', 
+                        newTmtPangkat: detail['TMT Golongan'] || this.formatDateForInput(new Date()),
+                        newJabatan: detail.Jabatan || '',
+                        newTmtJabatan: detail['TMT Jabatan'] || this.formatDateForInput(new Date()),
+                        pakType: 'Integrasi'
+                    };
+                    this.openModal('uploadChoiceModal');
+                },
+                
+                handleFileSelect(event) {
+                    const file = event.target.files[0];
+                    if (!file) { this.upload.file = null; return; }
+                    this.upload.error = '';
+                    if (file.size > 10 * 1024 * 1024) { this.upload.error = 'Ukuran file maksimal 10MB.'; return; }
+                    this.upload.file = file;
+                },
+
+                handlePhotoSelect(event) {
+                    const file = event.target.files[0];
+                    if (!file) { this.photo.file = null; this.photo.preview = null; return; }
+                    this.photo.error = '';
+                    if (file.size > 5 * 1024 * 1024) { this.photo.error = 'Ukuran file maksimal 5MB.'; return; }
+                    this.photo.file = file;
+                    const reader = new FileReader();
+                    reader.onload = (e) => { this.photo.preview = e.target.result; };
+                    reader.readAsDataURL(file);
+                },
+
+                async handleUploadFile() {
+                    if (!this.upload.file) { this.upload.error = 'Pilih file terlebih dahulu.'; return; }
+                    
+                    let finalLabel = this.upload.key;
+                    let updatePayload = {};
+                    const isSingleDoc = ['SK CPNS', 'SK PNS', 'SURAT PERNYATAAN PELANTIKAN', 'TANDA TANGAN'].includes(this.upload.key);
+                    const containerKey = isSingleDoc ? this.upload.key : 'DOKUMEN LAIN';
+
+                    if (this.upload.key === 'DOKUMEN LAIN') {
+                        finalLabel = this.upload.otherType === 'Lainnya' ? this.upload.customLabel : this.upload.otherType;
+                    } else if (this.upload.key === 'IJAZAH') {
+                        finalLabel = `Ijazah ${this.upload.education}`;
+                    } else if (this.upload.key === 'KGB' || this.upload.key === 'SKP') {
+                        finalLabel = `${this.upload.key} ${this.upload.year}`;
+                    } else if (this.upload.key === 'SK KENAIKAN PANGKAT') {
+                        finalLabel = `SK KP - ${this.upload.newPangkat} TMT ${this.formatDate(this.upload.newTmtPangkat)}`;
+                        updatePayload = {
+                            updateField: 'Golongan', newValue: this.upload.newPangkat, newTmt: this.upload.newTmtPangkat, isUpdateData: true
+                        };
+                    } else if (this.upload.key === 'SK JABATAN') {
+                        finalLabel = `SK Jabatan - ${this.upload.newJabatan} TMT ${this.formatDate(this.upload.newTmtJabatan)}`;
+                        updatePayload = {
+                            updateField: 'Jabatan', newValue: this.upload.newJabatan, newTmt: this.upload.newTmtJabatan, isUpdateData: true
+                        };
+                    } else if (this.upload.key === 'PENETAPAN ANGKA KREDIT') {
+                        finalLabel = this.upload.pakType === 'Lainnya' ? `PAK - ${this.upload.customLabel}` : `PAK - ${this.upload.pakType}`;
+                    } else if (this.upload.key === 'SURAT PERNYATAAN PELANTIKAN') {
+                         finalLabel = 'SPP';
+                    } else if (this.upload.key === 'TANDA TANGAN') {
+                        finalLabel = 'Tanda Tangan Digital';
+                    }
+                    
+                    if (!finalLabel || (updatePayload.isUpdateData && (!updatePayload.newValue || !updatePayload.newTmt))) {
+                        this.upload.error = 'Nama/Label dokumen dan data yang diperlukan wajib diisi.';
+                        return;
+                    }
+                    
+                    this.loading = true; this.upload.error = ''; this.upload.success = '';
+                    const reader = new FileReader();
+                    reader.readAsDataURL(this.upload.file);
+                    reader.onload = async () => {
+                        const fileData = reader.result.split(',')[1];
+                        try {
+                            const payload = { 
+                                action: 'uploadFile', nip: this.selectedPegawaiNip, fileData: fileData, 
+                                mimeType: this.upload.file.type, fileName: this.upload.file.name,
+                                fileKey: this.upload.key, customLabel: finalLabel, containerKey: containerKey,
+                                ...updatePayload
+                            };
+
+                            const response = await fetch(this.APPS_SCRIPT_URL, { method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload) });
+                            const result = await response.json();
+                            
+                            if (result.success) {
+                                this.upload.success = result.message;
+                                await this.loadPegawaiData(); 
+                                this.refreshCurrentPegawaiDetail();
+                                
+                                const fileInput = document.querySelector('#uploadFileInput');
+                                if (fileInput) fileInput.value = null;
+                                this.upload.file = null; 
+
+                                setTimeout(() => this.closeModal(), 1500);
+                            } else { throw new Error(result.message); }
+                        } catch(error) { this.upload.error = error.message; } finally { this.loading = false; }
+                    };
+                },
+                
+                // Tambahkan implementasi createPicker dan pickerCallback jika dibutuhkan untuk Drive Upload
+
+                async handleUploadPhoto() {
+                    if (!this.photo.file) { this.photo.error = 'Pilih file terlebih dahulu.'; return; }
+                    this.loading = true; this.photo.error = ''; this.photo.success = '';
+                    const reader = new FileReader();
+                    reader.readAsDataURL(this.photo.file);
+                    reader.onload = async () => {
+                        const fileData = reader.result.split(',')[1];
+                        try {
+                            const response = await fetch(this.APPS_SCRIPT_URL, {
+                                method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'},
+                                body: JSON.stringify({ action: 'uploadFoto', nip: this.selectedPegawaiNip, fileData: fileData, mimeType: this.photo.file.type })
+                            });
+                            const result = await response.json();
+                            if (result.success) {
+                                this.photo.success = result.message;
+                                await this.loadPegawaiData();
+                                this.refreshCurrentPegawaiDetail();
+                                setTimeout(() => this.closeModal(), 1500);
+                            } else { throw new Error(result.message); }
+                        } catch(error) { this.photo.error = error.message; } finally { this.loading = false; }
+                    };
+                },
+
+                async handleDeleteFile() {
+                    this.loading = true; this.upload.error = ''; this.upload.success = '';
+                    try {
+                        const response = await fetch(this.APPS_SCRIPT_URL, {
+                            method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'},
+                            body: JSON.stringify({ action: 'deleteFile', nip: this.selectedPegawaiNip, fileKey: this.deleteTarget.key, fileLink: this.deleteTarget.link })
+                        });
+                        const result = await response.json();
+                        if (result.success) {
+                            this.upload.success = result.message;
+                            await this.loadPegawaiData();
+                            this.refreshCurrentPegawaiDetail();
+                            setTimeout(() => this.closeModal(), 1500);
+                        } else { throw new Error(result.message); }
+                    } catch(error) {
+                        this.upload.error = "Gagal menghapus file: " + error.message;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                
+                openEditModal() {
+                    this.editData = { field: this.editableFields[0], value: '', tmtValue: '' };
+                    this.updateEditFieldValue();
+                    this.editError = ''; this.editSuccess = '';
+                    this.openModal('editDataModal');
+                },
+                updateEditFieldValue() {
+                    const detail = this.currentPegawaiDetail;
+                    const field = this.editData.field;
+                    this.editData.value = detail[field] || '';
+                    if (field === 'Golongan') {
+                        this.editData.tmtValue = detail['TMT Golongan'] || '';
+                    } else if (field === 'Jabatan') {
+                        this.editData.tmtValue = detail['TMT Jabatan'] || '';
+                    } else {
+                        this.editData.tmtValue = '';
+                    }
+                },
+                
+                async handleUpdateData() {
+                    this.editError = ''; this.editSuccess = '';
+                    this.loading = true;
+                    try {
+                        const payload = {
+                            action: 'updateData',
+                            originalNip: this.selectedPegawaiNip,
+                            fieldToUpdate: this.editData.field,
+                            newValue: this.editData.value,
+                        };
+                        if (this.editData.field === 'Golongan' || this.editData.field === 'Jabatan') { payload.newTmtValue = this.editData.tmtValue; }
+                        const response = await fetch(this.APPS_SCRIPT_URL, { method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(payload) });
+                        const result = await response.json();
+                        if (result.success) {
+                            this.editSuccess = result.message;
+                            await this.loadPegawaiData();
+                            this.refreshCurrentPegawaiDetail();
+                            setTimeout(() => { this.closeModal(); this.calendar.isOpen = false; }, 1500);
+                        } else { throw new Error(result.message); }
+                    } catch(error) { this.editError = error.message; } finally { this.loading = false; }
+                },
+
+                // --- ACTIONS UNTUK PASSWORD OPERATOR ---
+                
+                async updatePasswordOperator(nip) {
+                    this.passwordError = ''; this.passwordSuccess = '';
+                    if (this.passwords.new !== this.passwords.confirm) { this.passwordError = 'Password baru dan konfirmasi tidak cocok.'; return; }
+                    if (!this.passwords.new || this.passwords.new.length < 6) { this.passwordError = 'Password baru minimal 6 karakter.'; return; }
+                    this.loading = true;
+                    try {
+                        const response = await fetch(this.APPS_SCRIPT_URL, { method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({ action: 'updatePassword', nip: nip, newPassword: this.passwords.new }) });
+                        const result = await response.json();
+                        if (result.success) {
+                            this.passwordSuccess = result.message;
+                            this.passwords = { old: '', new: '', confirm: ''};
+                        } else { throw new Error(result.message); }
+                    } catch(error) { this.passwordError = error.message; } finally { this.loading = false; }
+                },
+
+                // --- CHECK KELENGKAPAN MODE (Mass View) ---
+                
+                filteredPegawaiCheck() {
+                    if (!this.searchCheckQuery) return this.allPegawai;
+                    const query = this.searchCheckQuery.toLowerCase();
+                    return this.allPegawai.filter(p => 
+                        p.Nama.toLowerCase().includes(query) || p.NIP.includes(query)
+                    );
+                },
+                toggleSelection(nip) {
+                    const index = this.selectedPegawaiNips.indexOf(nip);
+                    if (index > -1) {
+                        this.selectedPegawaiNips.splice(index, 1);
+                    } else {
+                        this.selectedPegawaiNips.push(nip);
+                    }
+                    this.checkKelengkapan();
+                },
+                selectAll() {
+                    const currentList = this.filteredPegawaiCheck().map(p => p.NIP);
+                    if (this.selectedPegawaiNips.length === currentList.length) {
+                        this.selectedPegawaiNips = [];
+                    } else {
+                        this.selectedPegawaiNips = currentList;
+                    }
+                    this.checkKelengkapan();
+                },
+                
+                // Helper untuk mendapatkan dokumen riwayat/multi
+                getDocsByKey(key, detail = this.currentPegawaiDetail) {
+                    if (!detail || !detail['DOKUMEN LAIN']) return [];
+                    
+                    const keysToSearch = {
+                        'IJAZAH': 'Ijazah', 'KGB': 'KGB', 'SKP': 'SKP', 
+                        'SK KENAIKAN PANGKAT': 'SK KP -', 'SK JABATAN': 'SK Jabatan -',
+                        'PENETAPAN ANGKA KREDIT': 'PAK -'
+                    };
+                    const searchPrefix = keysToSearch[key];
+                    if (!searchPrefix) return [];
+
+                    try {
+                        const allDocs = detail['DOKUMEN LAIN'] ? JSON.parse(detail['DOKUMEN LAIN']) : [];
+                        return allDocs
+                            .filter(doc => doc.label.startsWith(searchPrefix))
+                            .sort((a, b) => b.label.localeCompare(a.label)); 
+                    } catch (e) { return []; }
+                },
+
+                // Helper untuk mendapatkan dokumen lain (selain yang berulang/wajib tunggal)
+                getOtherDocs(detail = this.currentPegawaiDetail) {
+                    if (!detail || !detail['DOKUMEN LAIN']) return [];
+                    const excludedPrefixes = [
+                        'Ijazah', 'KGB', 'SKP', 'SK KP -', 'SK Jabatan -', 
+                        'SPP', 'PAK', 'Tanda Tangan'
+                    ];
+                    try {
+                        const allDocs = detail['DOKUMEN LAIN'] ? JSON.parse(detail['DOKUMEN LAIN']) : [];
+                        return allDocs.filter(doc => !excludedPrefixes.some(prefix => doc.label.startsWith(prefix)));
+                    } catch (e) { return []; }
+                },
+
+                checkKelengkapan() {
+                    const requirements = this.processRequirements[this.activeProcess];
+                    const atasanSurianto = this.allUserData.find(u => u.NIP === this.DR_SURIANTO_NIP);
+                    
+                    this.selectedPegawaiDetails = [];
+                    this.downloadLinks = [];
+                    
+                    if (this.selectedPegawaiNips.length === 0) return;
+
+                    this.selectedPegawaiNips.forEach(nip => {
+                        const pegawai = this.allUserData.find(u => u.NIP === nip);
+                        if (!pegawai) return;
+
+                        let kelengkapan = [];
+                        let totalMissing = 0;
+                        
+                        const isSpecialCase = pegawai.Jabatan.includes('Pembimbing Kemasyarakatan') || (pegawai.Eselon && pegawai.Eselon.toUpperCase().includes('IV.B'));
+
+                        let detail = this.selectedPegawaiDetails.find(d => d.NIP === nip);
+                        if (!detail) {
+                            detail = { NIP: nip, Nama: pegawai.Nama, totalMissing: 0, kelengkapan: [], selectedAtasanNip: '', isSpecialCase: isSpecialCase };
+                            this.selectedPegawaiDetails.push(detail);
+                        }
+
+                        if (isSpecialCase) {
+                            detail.selectedAtasanNip = this.DR_SURIANTO_NIP;
+                        }
+                        
+                        const selectedAtasan = this.allUserData.find(u => u.NIP === detail.selectedAtasanNip);
+
+
+                        requirements.forEach(req => {
+                            let isComplete = false;
+                            let fileLink = null;
+                            let fileLabel = req.label;
+                            let docSource = pegawai;
+
+                            if (req.key === 'SK JABATAN ATASAN' && detail.selectedAtasanNip) {
+                                if (selectedAtasan) {
+                                    docSource = selectedAtasan; 
+                                    try {
+                                        const atasanDocs = docSource['DOKUMEN LAIN'] ? JSON.parse(docSource['DOKUMEN LAIN']) : [];
+                                        const latestSKJabatan = atasanDocs
+                                            .filter(d => d.label.startsWith('SK Jabatan -'))
+                                            .sort((a, b) => b.label.localeCompare(a.label))[0];
+
+                                        if (latestSKJabatan && latestSKJabatan.link) {
+                                            isComplete = true;
+                                            fileLink = latestSKJabatan.link;
+                                            fileLabel = `${req.label} (${selectedAtasan.Nama})`;
+                                        }
+                                    } catch(e) { /* silent fail */ }
+
+                                } else {
+                                    isComplete = false; 
+                                }
+                            }
+                            else if (req.multi) {
+                                try {
+                                    const allDocs = pegawai['DOKUMEN LAIN'] ? JSON.parse(pegawai['DOKUMEN LAIN']) : [];
+                                    const latestDoc = allDocs
+                                        .filter(doc => doc.label.startsWith(req.prefix))
+                                        .sort((a, b) => b.label.localeCompare(a.label))[0];
+                                    
+                                    if (latestDoc) {
+                                        isComplete = true;
+                                        fileLink = latestDoc.link;
+                                        fileLabel = latestDoc.label;
+                                    }
+                                } catch (e) { /* silent fail */ }
+                            } 
+                            else {
+                                if (pegawai[req.key] && pegawai[req.key].trim() !== '') {
+                                    isComplete = true;
+                                    fileLink = pegawai[req.key];
+                                }
+                            }
+
+                            const isTrulyMissing = !isComplete && (
+                                req.key !== 'SK JABATAN ATASAN' || (req.key === 'SK JABATAN ATASAN' && detail.selectedAtasanNip)
+                            );
+                            
+                            if (isTrulyMissing) {
+                                totalMissing++;
+                            }
+                            
+                            if (fileLink) {
+                                this.downloadLinks.push({ 
+                                    nip: pegawai.NIP, nama: pegawai.Nama, label: fileLabel, link: fileLink 
+                                });
+                            }
+
+                            kelengkapan.push({
+                                label: req.label,
+                                status: isComplete ? 'Lengkap' : 'Belum Ada',
+                                color: isComplete ? 'green' : 'red',
+                                link: fileLink
+                            });
+                        });
+                        
+                        detail.kelengkapan = kelengkapan;
+                        detail.totalMissing = totalMissing;
+                    });
+                },
+
+                generateMassDownloadLink() {
+                    const incompleteCount = this.selectedPegawaiDetails.filter(d => d.totalMissing > 0).length;
+
+                    if (incompleteCount > 0) {
+                        alert(`Tidak dapat mengunduh massal: ${incompleteCount} pegawai masih memiliki berkas yang belum lengkap.`);
+                        return;
+                    }
+                    if (this.downloadLinks.length === 0) {
+                        alert("Tidak ada berkas yang lengkap untuk diunduh.");
+                        return;
+                    }
+                    
+                    this.openModal('downloadListModal');
+                },
+                
+                startMassDownload() {
+                    const links = this.downloadLinks.map(item => item.link);
+                    let index = 0;
+                    
+                    const downloadNext = () => {
+                        if (index < links.length) {
+                            const link = links[index];
+                            const a = document.createElement('a');
+                            a.href = link;
+                            a.target = '_blank';
+                            a.download = true;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            index++;
+                            setTimeout(downloadNext, 500); 
+                        } else {
+                            alert("Semua file telah selesai diproses untuk diunduh.");
+                            this.closeModal();
+                        }
+                    };
+                    downloadNext();
+                },
+
+            }
+        }
+    </script>
+    <script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body x-data="app()">
+    <canvas id="bg-canvas"></canvas>
+    <!-- Navbar -->
+    <header class="sticky top-0 z-50 p-4 backdrop-blur-sm bg-[#0f0a20]/30">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div class="flex items-center space-x-3">
+                <img src="https://kemenimipas.go.id/images/2025/Logo/LOGO_PAS_2025_FIX.png" alt="Logo Pemasyarakatan" class="h-10 object-contain" />
+                <div>
+                    <div class="text-lg font-bold font-poppins text-white">E-Arsip Kepegawaian</div>
+                    <div class="text-xs text-gray-400">Dashboard Operator</div>
+                </div>
+            </div>
+            <div class="flex items-center space-x-4">
+                <a href="index.html" class="text-gray-300 hover:text-white transition-colors flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="folder-archive" class="w-4 h-4"></i> Kembali ke Arsip Pegawai
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- Konten Utama Operator -->
+    <main class="relative z-10 p-4 md:p-8">
+        <section id="operator-dashboard" class="glass-panel rounded-2xl p-6 max-w-7xl mx-auto space-y-8">
+            <h1 class="text-3xl font-bold font-poppins text-gradient mb-6 flex items-center">
+                <i data-lucide="shield-check" class="w-8 h-8 mr-3 text-cyan-400"></i> Otoritas Operator
+            </h1>
+            
+            <!-- Tab Switcher -->
+            <div class="flex border-b border-gray-700/50">
+                <button @click="activeMode = 'manage'; selectedPegawaiNip = null; searchManageQuery=''" :class="{'bg-gray-800/70 border-b-2 border-blue-500 text-blue-400': activeMode === 'manage', 'text-gray-400 hover:text-white': activeMode !== 'manage'}" class="py-3 px-6 font-semibold flex items-center gap-2 transition">
+                    <i data-lucide="user-cog" class="w-5 h-5"></i> Manajemen Pegawai (Edit Penuh)
+                </button>
+                <button @click="activeMode = 'check'; selectedPegawaiNips = []; checkKelengkapan()" :class="{'bg-gray-800/70 border-b-2 border-green-500 text-green-400': activeMode === 'check', 'text-gray-400 hover:text-white': activeMode !== 'check'}" class="py-3 px-6 font-semibold flex items-center gap-2 transition">
+                    <i data-lucide="list-checks" class="w-5 h-5"></i> Cek Kelengkapan Massal (KP/KGB)
+                </button>
+            </div>
+            
+            <!-- Mode Manajemen Pegawai -->
+            <div x-show="activeMode === 'manage'" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-2" x-transition:enter-end="opacity-100 translate-y-0" class="space-y-6">
+                
+                <!-- Search dan List Pegawai Manajemen -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div class="md:col-span-1 space-y-4">
+                        <div class="relative">
+                            <i data-lucide="search" class="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5"></i>
+                            <input type="text" x-model="searchManageQuery" placeholder="Cari Nama atau NIP untuk Edit..." class="w-full py-2 pl-12 pr-4 rounded-xl bg-gray-800/80 border border-gray-600 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+                        </div>
+                        <div class="h-96 overflow-y-auto pr-2 space-y-2">
+                            <template x-if="loading">
+                                <p class="text-gray-400 text-center py-8 flex items-center justify-center gap-2"><i data-lucide="loader-2" class="animate-spin w-5 h-5"></i> Memuat data...</p>
+                            </template>
+                            <template x-for="pegawai in allPegawai.filter(p => !searchManageQuery || p.Nama.toLowerCase().includes(searchManageQuery.toLowerCase()) || p.NIP.includes(searchManageQuery))" :key="pegawai.NIP">
+                                <div @click="openManageView(pegawai)" class="glass-panel p-3 rounded-lg cursor-pointer flex justify-between items-center" :class="{'ring-2 ring-blue-500 bg-blue-900/30': selectedPegawaiNip === pegawai.NIP}">
+                                    <div>
+                                        <p class="font-semibold text-white" x-text="pegawai.Nama"></p>
+                                        <p class="text-xs text-gray-400" x-text="pegawai.NIP"></p>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                    
+                    <!-- Detail View (Biodata dan Berkas) -->
+                    <div class="md:col-span-2 space-y-4">
+                        <template x-if="!selectedPegawaiNip">
+                            <div class="h-[40rem] flex items-center justify-center text-gray-400 border border-dashed border-gray-700 rounded-xl">Pilih pegawai di daftar kiri untuk memulai manajemen data penuh.</div>
+                        </template>
+                        <template x-if="currentPegawaiDetail">
+                            <div class="bg-gray-900/70 p-6 rounded-xl space-y-8">
+                                <h2 class="text-2xl font-bold font-poppins text-white flex items-center"><i data-lucide="user-circle-2" class="w-7 h-7 mr-3 text-cyan-400"></i>Biodata Pegawai</h2>
+                                
+                                <!-- Foto dan Tombol Edit -->
+                                <div class="flex flex-col sm:flex-row gap-6 items-start">
+                                     <div class="flex-shrink-0">
+                                         <div @click="openModal('lihatFotoModal')" class="aspect-[3/4] w-32 bg-gray-900/50 rounded-lg flex items-center justify-center overflow-hidden mb-2 cursor-pointer">
+                                            <template x-if="currentPegawaiDetail.FOTO">
+                                                <img :src="currentPegawaiDetail.FOTO" alt="Foto Pegawai" class="w-full h-full object-fill">
+                                            </template>
+                                            <template x-if="!currentPegawaiDetail.FOTO">
+                                                <i data-lucide="user-circle" class="w-12 h-12 text-gray-500"></i>
+                                            </template>
+                                        </div>
+                                        <button @click="openModal('uploadFotoModal')" class="text-xs text-blue-400 hover:text-blue-300">Ubah Foto</button>
+                                     </div>
+                                     
+                                     <div class="flex-grow">
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-5 text-sm">
+                                           <template x-for="key in Object.keys(biodataLabels).filter(k => k !== 'FOTO')" :key="key">
+                                               <div class="flex items-start space-x-3">
+                                                    <i :data-lucide="icons[key] || 'dot'" class="w-4 h-4 mt-1 text-cyan-400 flex-shrink-0"></i>
+                                                    <div>
+                                                        <p class="font-semibold text-gray-400" x-text="biodataLabels[key]"></p>
+                                                        <p class="text-white" x-text="key.toLowerCase().includes('tgl') || key.toLowerCase().includes('tmt') ? formatDate(currentPegawaiDetail[key]) : (currentPegawaiDetail[key] || '-')"></p>
+                                                        <template x-if="key === 'Golongan' && currentPegawaiDetail['TMT Golongan']">
+                                                            <p class="text-green-400 italic text-xs" x-text="'TMT ' + formatDate(currentPegawaiDetail['TMT Golongan'])"></p>
+                                                        </template>
+                                                        <template x-if="key === 'Jabatan' && currentPegawaiDetail['TMT Jabatan']">
+                                                            <p class="text-green-400 italic text-xs" x-text="'TMT ' + formatDate(currentPegawaiDetail['TMT Jabatan'])"></p>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                           </template>
+                                        </div>
+                                        <button @click="openEditModal()" class="mt-4 bg-green-600/80 hover:bg-green-600 text-white font-bold py-1.5 px-4 rounded-lg text-sm flex items-center justify-center gap-2"><i data-lucide="file-pen-line" class="w-4 h-4"></i> Ubah Data</button>
+                                        <button @click="openModal('ubahPasswordOperatorModal')" class="mt-4 ml-2 bg-cyan-600/80 hover:bg-cyan-700 text-white font-bold py-1.5 px-4 rounded-lg text-sm flex items-center justify-center gap-2"><i data-lucide="key-round" class="w-4 h-4"></i> Ubah Password</button>
+                                     </div>
+                                </div>
+
+                                <!-- Berkas Section -->
+                                <div class="mt-8 pt-6 border-t border-gray-700/50">
+                                    <h2 class="text-2xl font-bold font-poppins text-white mb-6 flex items-center"><i data-lucide="folder-archive" class="w-7 h-7 mr-3 text-cyan-400"></i>Manajemen Berkas</h2>
+                                    
+                                    <div class="space-y-6">
+                                        <!-- Dokumen Wajib Tunggal -->
+                                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                            <template x-for="berkas in berkasTetap.filter(b => b.isSingle)" :key="berkas.key">
+                                                <div x-data="{ docLink: getSingleDocLink(berkas.key) }" class="bg-gray-900/50 p-4 rounded-lg flex justify-between items-center">
+                                                    <span class="font-semibold" :class="docLink ? 'text-green-400' : 'text-white'" x-text="berkas.label"></span>
+                                                    <div class="flex gap-2">
+                                                        <template x-if="docLink">
+                                                            <div class="flex gap-2">
+                                                                <button @click="openPreviewModal(docLink)" class="p-2 bg-cyan-600/80 hover:bg-cyan-600 rounded-md text-white" title="Pratinjau"><i data-lucide="eye" class="w-4 h-4"></i></button>
+                                                                <a :href="docLink" target="_blank" class="p-2 bg-green-600/80 hover:bg-green-600 rounded-md text-white" title="Unduh"><i data-lucide="download" class="w-4 h-4"></i></a>
+                                                                <button @click="openDeleteModal(berkas.key, docLink, berkas.label)" class="p-2 bg-red-600/80 hover:bg-red-600 rounded-md text-white" title="Hapus"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                                            </div>
+                                                        </template>
+                                                        <template x-if="!docLink">
+                                                            <button @click="openUploadChoiceModal(berkas.key)" class="p-2 bg-blue-600/80 hover:bg-blue-600 rounded-md text-white"><i data-lucide="upload-cloud" class="w-4 h-4"></i></button>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                        
+                                        <!-- Dokumen Riwayat/Multi & Dokumen Lain -->
+                                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            <template x-for="berkas in berkasTetap.filter(b => !b.isSingle)" :key="berkas.key">
+                                                <div>
+                                                    <div class="flex justify-between items-center bg-gray-800/50 p-3 rounded-t-lg border-b border-gray-700/50">
+                                                        <h3 class="font-bold text-white text-md" x-text="berkas.label"></h3>
+                                                        <button @click="openUploadChoiceModal(berkas.key)" class="bg-blue-600/80 hover:bg-blue-600 text-white font-bold py-1 px-3 rounded-lg text-sm flex items-center justify-center gap-1">
+                                                            <i data-lucide="plus" class="w-4 h-4"></i> Tambah
+                                                        </button>
+                                                    </div>
+                                                    <div class="space-y-1 p-2 bg-gray-900/50 rounded-b-lg max-h-48 overflow-y-auto">
+                                                        <template x-if="getDocsByKey(berkas.key).length > 0">
+                                                            <template x-for="doc in getDocsByKey(berkas.key)" :key="doc.link">
+                                                                <div class="flex justify-between items-center p-1 text-sm border-b border-gray-700/50 last:border-b-0">
+                                                                    <span class="text-green-400 font-semibold" x-text="doc.label"></span>
+                                                                    <div class="flex gap-1">
+                                                                        <button @click="openPreviewModal(doc.link)" class="p-1 bg-cyan-600/80 hover:bg-cyan-600 rounded-md text-white" title="Pratinjau"><i data-lucide="eye" class="w-4 h-4"></i></button>
+                                                                        <a :href="doc.link" target="_blank" class="p-1 bg-green-600/80 hover:bg-green-600 rounded-md text-white" title="Unduh"><i data-lucide="download" class="w-4 h-4"></i></a>
+                                                                        <button @click="openDeleteModal('DOKUMEN LAIN', doc.link, doc.label)" class="p-1 bg-red-600/80 hover:bg-red-600 rounded-md text-white" title="Hapus"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                                                    </div>
+                                                                </div>
+                                                            </template>
+                                                        </template>
+                                                        <template x-if="getDocsByKey(berkas.key).length === 0">
+                                                            <p class="text-gray-400 text-center text-xs py-2">Belum ada riwayat diunggah.</p>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </template>
+                                            
+                                            <!-- Dokumen Lain-Lain -->
+                                            <div>
+                                                <div class="flex justify-between items-center bg-gray-800/50 p-3 rounded-t-lg border-b border-gray-700/50">
+                                                    <h3 class="text-md font-bold text-white">Dokumen Lain-Lain</h3>
+                                                    <button @click="openUploadChoiceModal('DOKUMEN LAIN')" class="bg-purple-600/80 hover:bg-purple-600 text-white font-bold py-1 px-3 rounded-lg text-sm flex items-center justify-center gap-1">
+                                                        <i data-lucide="plus" class="w-4 h-4"></i> Tambah
+                                                    </button>
+                                                </div>
+                                                <div class="space-y-1 p-2 bg-gray-900/50 rounded-b-lg max-h-48 overflow-y-auto">
+                                                    <template x-if="getOtherDocs().length > 0">
+                                                        <template x-for="doc in getOtherDocs()" :key="doc.link">
+                                                            <div class="flex justify-between items-center p-1 text-sm border-b border-gray-700/50 last:border-b-0">
+                                                                <span class="text-green-400 font-semibold" x-text="doc.label"></span>
+                                                                <div class="flex gap-1">
+                                                                    <button @click="openPreviewModal(doc.link)" class="p-1 bg-cyan-600/80 hover:bg-cyan-600 rounded-md text-white" title="Pratinjau"><i data-lucide="eye" class="w-4 h-4"></i></button>
+                                                                    <a :href="doc.link" target="_blank" class="p-1 bg-green-600/80 hover:bg-green-600 rounded-md text-white" title="Unduh"><i data-lucide="download" class="w-4 h-4"></i></a>
+                                                                    <button @click="openDeleteModal('DOKUMEN LAIN', doc.link, doc.label)" class="p-1 bg-red-600/80 hover:bg-red-600 rounded-md text-white" title="Hapus"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                                                </div>
+                                                            </div>
+                                                        </template>
+                                                    </template>
+                                                    <template x-if="getOtherDocs().length === 0">
+                                                        <p class="text-gray-400 text-center text-xs py-2">Belum ada dokumen lain diunggah.</p>
+                                                    </template>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Mode Cek Kelengkapan Massal -->
+            <div x-show="activeMode === 'check'" x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-2" x-transition:enter-end="opacity-100 translate-y-0" class="space-y-6">
+                <!-- Seleksi Proses dan Aksi Massal -->
+                <div class="bg-gray-900/70 p-6 rounded-xl space-y-4">
+                    <div class="flex flex-col md:flex-row gap-4 justify-between items-start md:items-center">
+                        <div class="flex space-x-3">
+                            <button @click="activeProcess = 'KP'; checkKelengkapan()" :class="{'bg-blue-600': activeProcess === 'KP', 'bg-gray-700 hover:bg-gray-600': activeProcess !== 'KP'}" class="text-white font-semibold py-2 px-4 rounded-lg flex items-center gap-2 transition">
+                                <i data-lucide="chevrons-up" class="w-5 h-5"></i> Cek Kenaikan Pangkat (KP)
+                            </button>
+                            <button @click="activeProcess = 'KGB'; checkKelengkapan()" :class="{'bg-green-600': activeProcess === 'KGB', 'bg-gray-700 hover:bg-gray-600': activeProcess !== 'KGB'}" class="text-white font-semibold py-2 px-4 rounded-lg flex items-center gap-2 transition">
+                                <i data-lucide="calendar-check" class="w-5 h-5"></i> Cek Kenaikan Gaji Berkala (KGB)
+                            </button>
+                        </div>
+                        
+                        <button @click="generateMassDownloadLink()" :disabled="selectedPegawaiNips.length === 0 || loading || selectedPegawaiDetails.some(d => d.totalMissing > 0)" class="bg-yellow-600 hover:bg-yellow-500 text-white font-bold py-2 px-6 rounded-lg flex items-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                            <i data-lucide="download-cloud" class="w-5 h-5"></i> Unduh Semua Berkas Lengkap
+                        </button>
+                    </div>
+
+                    <p x-show="!loading && selectedPegawaiNips.length > 0" class="text-sm text-gray-300">
+                        Dipilih: <span x-text="selectedPegawaiNips.length"></span> pegawai. Total berkas lengkap siap unduh: <span x-text="downloadLinks.length"></span>.
+                        <span x-show="selectedPegawaiDetails.some(d => d.totalMissing > 0)" class="text-red-400 font-bold ml-2">Mohon lengkapi berkas yang merah dan tentukan NIP Atasan (untuk KP) sebelum mengunduh massal.</span>
+                    </p>
+                </div>
+                
+                 <!-- Daftar Pegawai dan Seleksi -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <!-- Kolom Kiri: Daftar Pegawai -->
+                    <div class="md:col-span-1 space-y-4">
+                        <h2 class="text-xl font-bold text-white flex justify-between items-center">
+                            Daftar Pegawai
+                        </h2>
+                        
+                        <!-- Kolom Pencarian -->
+                        <div class="relative">
+                            <i data-lucide="search" class="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5"></i>
+                            <input type="text" x-model="searchCheckQuery" @input="checkKelengkapan()" placeholder="Cari Nama atau NIP..." class="w-full py-2 pl-12 pr-4 rounded-xl bg-gray-800/80 border border-gray-600 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+                        </div>
+
+                        <div class="flex justify-between items-center">
+                             <p class="text-gray-400 text-sm">Hasil: <span x-text="filteredPegawaiCheck().length"></span> pegawai</p>
+                             <button @click="selectAll()" class="text-xs text-blue-400 hover:text-blue-300">
+                                <span x-text="selectedPegawaiNips.length === filteredPegawaiCheck().length ? 'Batalkan Seleksi Semua' : 'Pilih Semua'"></span>
+                            </button>
+                        </div>
+
+                        <div class="h-96 overflow-y-auto pr-2 space-y-2">
+                            <template x-if="loading">
+                                <p class="text-gray-400 text-center py-8 flex items-center justify-center gap-2"><i data-lucide="loader-2" class="animate-spin w-5 h-5"></i> Memuat data...</p>
+                            </template>
+                            <template x-for="pegawai in filteredPegawaiCheck()" :key="pegawai.NIP">
+                                <div @click="toggleSelection(pegawai.NIP)" class="glass-panel p-3 rounded-lg cursor-pointer flex justify-between items-center" :class="{'ring-2 ring-cyan-500 bg-cyan-900/30': selectedPegawaiNips.includes(pegawai.NIP)}">
+                                    <div>
+                                        <p class="font-semibold text-white" x-text="pegawai.Nama"></p>
+                                        <p class="text-xs text-gray-400" x-text="pegawai.NIP"></p>
+                                    </div>
+                                    <div x-show="selectedPegawaiNips.includes(pegawai.NIP)">
+                                        <i data-lucide="check-circle" class="w-5 h-5 text-green-400"></i>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Kolom Kanan: Detail Kelengkapan -->
+                    <div class="md:col-span-2 space-y-4">
+                        <h2 class="text-xl font-bold text-white">
+                            Detail Kelengkapan Berkas (<span x-text="activeProcess === 'KP' ? 'Kenaikan Pangkat' : 'KGB'"></span>)
+                        </h2>
+                        
+                        <template x-if="selectedPegawaiNips.length === 0">
+                            <div class="h-96 flex items-center justify-center text-gray-400 border border-dashed border-gray-700 rounded-xl">Pilih pegawai di kolom kiri untuk melihat kelengkapan berkas.</div>
+                        </template>
+                        
+                        <div x-show="selectedPegawaiNips.length > 0" class="h-96 overflow-y-auto pr-2 space-y-4">
+                            <template x-for="detail in selectedPegawaiDetails.filter(d => selectedPegawaiNips.includes(d.NIP))" :key="detail.NIP">
+                                <div class="glass-panel p-4 rounded-xl space-y-3" :class="{'border-l-4 border-red-500': detail.totalMissing > 0, 'border-l-4 border-green-500': detail.totalMissing === 0}">
+                                    <div class="flex justify-between items-start">
+                                        <div>
+                                            <p class="text-lg font-bold text-white" x-text="detail.Nama"></p>
+                                            <p class="text-sm text-gray-400" x-text="detail.NIP"></p>
+                                        </div>
+                                        <div class="text-right">
+                                            <span class="font-bold" :class="{'text-green-400': detail.totalMissing === 0, 'text-red-400': detail.totalMissing > 0}">
+                                                <span x-text="detail.totalMissing === 0 ? 'LENGKAP' : `${detail.totalMissing} Berkas Belum Ada`"></span>
+                                            </span>
+                                            <button @click="selectedDetailNip = detail.NIP; openModal('detailPegawaiModal')" class="mt-1 text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1">
+                                                Lihat Detail <i data-lucide="chevron-right" class="w-3 h-3"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    
+                                    <!-- Ringkasan Kelengkapan -->
+                                    <div class="flex flex-wrap gap-2 pt-2 border-t border-gray-700/50">
+                                        <template x-for="req in detail.kelengkapan.slice(0, 5)" :key="req.label">
+                                            <span class="status-badge" :class="req.color === 'green' ? 'status-complete' : 'status-missing'">
+                                                <i :data-lucide="req.color === 'green' ? 'check' : 'x'" class="status-icon"></i>
+                                                <span x-text="req.label"></span>
+                                            </span>
+                                        </template>
+                                        <span x-show="detail.kelengkapan.length > 5" class="text-gray-400 text-xs self-end cursor-pointer" @click="selectedDetailNip = detail.NIP; openModal('detailPegawaiModal')">+<span x-text="detail.kelengkapan.length - 5"></span> lainnya</span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+    </main>
+    
+    <!-- Modals (Tetap sama, digunakan untuk kedua mode) -->
+    <!-- [MODAL DETAIL KELENGKAPAN PEGAWAI] -->
+    <div id="detailPegawaiModal" x-show="isModalOpen === 'detailPegawaiModal'" @click.self="closeModal" x-cloak class="fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="glass-panel rounded-2xl w-full max-w-2xl relative flex flex-col max-h-[90vh]" @click.stop x-show="isModalOpen === 'detailPegawaiModal'" x-transition>
+            <div class="p-6 border-b border-gray-700/50 flex justify-between items-center">
+                <h2 class="text-2xl font-bold text-white">Kelengkapan Berkas Pegawai</h2>
+                <button @click="closeModal()" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="p-6 space-y-4 overflow-y-auto">
+                <template x-if="selectedPegawaiDetails.find(d => d.NIP === selectedDetailNip)">
+                    <div x-data="{ 
+                            detail: selectedPegawaiDetails.find(d => d.NIP === selectedDetailNip),
+                            atasanNip: selectedPegawaiDetails.find(d => d.NIP === selectedDetailNip)?.selectedAtasanNip
+                         }"
+                         x-init="$watch('selectedDetailNip', () => { 
+                             detail = selectedPegawaiDetails.find(d => d.NIP === selectedDetailNip); 
+                             atasanNip = detail?.selectedAtasanNip || '';
+                             $nextTick(() => lucide.createIcons()); 
+                         })"
+                         class="space-y-4">
+                        
+                        <p class="text-lg font-semibold text-cyan-400" x-text="detail.Nama"></p>
+                        <p class="text-sm text-gray-500 mb-4">Proses: <span x-text="activeProcess === 'KP' ? 'Kenaikan Pangkat' : 'KGB'"></span></p>
+                        
+                        <!-- Dropdown Pilih Atasan PER PEGAWAI (Hanya untuk KP) -->
+                        <div x-show="activeProcess === 'KP'" class="bg-gray-800/50 p-4 rounded-lg mb-4 space-y-2 border border-blue-500/50">
+                            <label :for="`atasan-nip-${detail.NIP}`" class="block text-gray-300 text-sm font-bold">Pilih NIP Atasan Langsung:</label>
+                            
+                            <select :id="`atasan-nip-${detail.NIP}`" 
+                                x-model="atasanNip" 
+                                @change="detail.selectedAtasanNip = atasanNip; checkKelengkapan()" 
+                                :disabled="detail.isSpecialCase" 
+                                class="w-full py-2 px-3 rounded-lg bg-gray-900 border border-gray-600 text-white disabled:bg-gray-700 disabled:opacity-75">
+                                
+                                <option value="">-- Pilih NIP Atasan (Wajib diisi untuk cek SK Jabatan Atasan) --</option>
+                                <template x-for="atasan in eselonPegawai" :key="atasan.NIP">
+                                    <option :value="atasan.NIP" x-text="`${atasan.Nama} (${atasan.NIP})`"></option>
+                                </template>
+                            </select>
+                            <p x-show="!atasanNip" class="text-xs text-red-400 mt-1">Harap pilih Atasan untuk memeriksa kelengkapan SK Jabatan Atasan Langsung.</p>
+                        </div>
+
+                        <div class="space-y-3">
+                            <template x-for="req in detail.kelengkapan" :key="req.label">
+                                <div class="flex justify-between items-center p-3 rounded-lg" :class="req.color === 'green' ? 'bg-green-900/30' : 'bg-red-900/30'">
+                                    <span class="font-medium detail-label-white" x-text="req.label"></span>
+                                    <div class="flex items-center space-x-3">
+                                        <span class="status-badge" :class="req.color === 'green' ? 'status-complete' : 'status-missing'">
+                                            <i :data-lucide="req.color === 'green' ? 'check' : 'x'" class="status-icon"></i>
+                                            <span x-text="req.status"></span>
+                                        </span>
+                                        
+                                        <!-- Tombol Preview (Mata) -->
+                                        <button x-show="req.link" @click="openPreviewModal(req.link)" class="p-1 bg-cyan-600 hover:bg-cyan-700 rounded-md text-white" title="Pratinjau Berkas">
+                                            <i data-lucide="eye" class="w-4 h-4"></i>
+                                        </button>
+
+                                        <!-- Tombol Unduh (Download) -->
+                                        <a x-show="req.link" :href="req.link" target="_blank" class="p-1 bg-blue-600 hover:bg-blue-700 rounded-md text-white" title="Unduh Berkas">
+                                            <i data-lucide="download" class="w-4 h-4"></i>
+                                        </a>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- [MODAL UBAH DATA BIODATA] -->
+    <div id="editDataModal" x-show="isModalOpen === 'editDataModal'" @click.self="closeModal" x-cloak class="modal fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="modal-content glass-panel rounded-2xl w-full max-w-md relative flex flex-col" @click.stop x-show="isModalOpen === 'editDataModal'" x-transition>
+            <div class="p-6 border-b border-gray-700/50 flex justify-between items-center">
+                <h2 class="text-2xl font-bold text-white">Ubah Data Pegawai</h2>
+                <button @click="closeModal()" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <form class="flex-grow p-6 space-y-4" @submit.prevent="handleUpdateData">
+                <div>
+                    <label class="block text-gray-300 text-sm font-bold mb-2" for="edit-field">Data yang akan diubah</label>
+                    <select id="edit-field" x-model="editData.field" @change="updateEditFieldValue()" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                        <template x-for="field in editableFields" :key="field">
+                            <option :value="field" x-text="biodataLabels[field] || field"></option>
+                        </template>
+                    </select>
+                </div>
+                 
+                <!-- Input Edit Khusus Golongan/Pangkat -->
+                <div x-show="editData.field === 'Golongan'" class="space-y-4">
+                    <div>
+                        <label class="block text-gray-300 text-sm font-bold mb-2" for="edit-pangkat-value">Pangkat/Golongan Baru</label>
+                        <select id="edit-pangkat-value" x-model="editData.value" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                            <template x-for="pangkat in allPangkat" :key="pangkat">
+                                <option :value="pangkat" x-text="pangkat"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div class="relative">
+                        <label class="block text-gray-300 text-sm font-bold mb-2" for="edit-pangkat-tmt">TMT Golongan Baru</label>
+                        <input @click="openCalendar('tmtEdit')" readonly class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-gray-300 cursor-pointer" id="edit-pangkat-tmt" type="text" :value="formatDate(editData.tmtValue)" placeholder="Pilih tanggal...">
+                    </div>
+                </div>
+
+                <!-- Input Edit Khusus Jabatan -->
+                <div x-show="editData.field === 'Jabatan'" class="space-y-4">
+                     <div>
+                        <label class="block text-gray-300 text-sm font-bold mb-2" for="edit-jabatan-value">Jabatan Baru</label>
+                        <input class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white" id="edit-jabatan-value" type="text" x-model="editData.value" required>
+                    </div>
+                    <div class="relative">
+                        <label class="block text-gray-300 text-sm font-bold mb-2" for="edit-jabatan-tmt">TMT Jabatan Baru</label>
+                         <input @click="openCalendar('tmtEdit')" readonly class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-gray-300 cursor-pointer" id="edit-jabatan-tmt" type="text" :value="formatDate(editData.tmtValue)" placeholder="Pilih tanggal...">
+                    </div>
+                </div>
+                
+                <!-- Kalender untuk Edit Data -->
+                <div x-show="calendar.isOpen && calendar.target === 'tmtEdit'" @click.outside="calendar.isOpen = false" x-transition class="absolute left-0 right-0 mt-2 mx-auto w-full max-w-xs calendar-container">
+                    <div class="calendar-header"><button type="button" @click="prevMonth()" class="calendar-nav-btn">&lt;</button><span x-text="calendarDisplayMonth"></span><button type="button" @click="nextMonth()" class="calendar-nav-btn">&gt;</button></div>
+                    <div class="calendar-grid">
+                        <div class="calendar-day-name">Min</div><div class="calendar-day-name">Sen</div><div class="calendar-day-name">Sel</div><div class="calendar-day-name">Rab</div><div class="calendar-day-name">Kam</div><div class="calendar-day-name">Jum</div><div class="calendar-day-name">Sab</div>
+                        <template x-for="d in calendarDays">
+                            <div :class="{'empty': d.empty, 'calendar-day': !d.empty, 'today': d.isToday, 'selected': d.isSelected}" x-text="d.day" @click="!d.empty && selectDate(d.day)"></div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Input Edit Umum (termasuk Eselon) -->
+                <div x-show="editData.field !== 'Golongan' && editData.field !== 'Jabatan'">
+                    <label class="block text-gray-300 text-sm font-bold mb-2" :for="`edit-value-${editData.field}`" x-text="`Nilai Baru ${biodataLabels[editData.field]}`"></label>
+                    <input class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white" :id="`edit-value-${editData.field}`" type="text" x-model="editData.value" required>
+                </div>
+                
+                 <p x-show="editError" x-text="editError" class="text-red-400 text-sm mt-2"></p>
+                 <p x-show="editSuccess" x-text="editSuccess" class="text-green-400 text-sm mt-2"></p>
+
+                <div class="flex justify-end space-x-4 pt-4">
+                    <button type="button" @click="closeModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">Batal</button>
+                    <button type="submit" :disabled="loading" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center">
+                         <span x-show="!loading">Simpan Perubahan</span>
+                         <span x-show="loading"><i data-lucide="loader-2" class="animate-spin"></i></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- [MODAL UBAH PASSWORD OPERATOR] -->
+    <div id="ubahPasswordOperatorModal" x-show="isModalOpen === 'ubahPasswordOperatorModal'" @click.self="closeModal" x-cloak class="modal fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="modal-content glass-panel rounded-2xl p-8 w-full max-w-md relative" @click.stop x-show="isModalOpen === 'ubahPasswordOperatorModal'" x-transition>
+            <button @click="closeModal()" class="absolute top-4 right-4 text-gray-400 hover:text-white p-1 rounded-full"><i data-lucide="x" class="w-5 h-5"></i></button>
+            <h2 class="text-2xl font-bold text-white mb-6">Ubah Kata Sandi (<span x-text="currentPegawaiDetail?.Nama || 'Pegawai'"></span>)</h2>
+            <form class="space-y-4" @submit.prevent="updatePasswordOperator(currentPegawaiDetail?.NIP)">
+                <p class="text-sm text-yellow-400">Anda dapat mengatur ulang password tanpa memerlukan password lama.</p>
+                <div class="relative">
+                    <label class="block text-gray-300 text-sm font-bold mb-2" for="operator-new-password">Password Baru</label>
+                    <input type="text" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white" id="operator-new-password" x-model="passwords.new" required placeholder="Password baru (terlihat jelas)">
+                </div>
+                <div class="relative">
+                    <label class="block text-gray-300 text-sm font-bold mb-2" for="operator-confirm-password">Konfirmasi Password</label>
+                    <input type="text" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white" id="operator-confirm-password" x-model="passwords.confirm" required>
+                </div>
+                <p x-show="passwordError" x-text="passwordError" class="text-red-400 text-sm"></p><p x-show="passwordSuccess" x-text="passwordSuccess" class="text-green-400 text-sm"></p>
+                <div class="flex justify-end space-x-4 pt-4">
+                    <button type="button" @click="closeModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">Batal</button>
+                    <button type="submit" :disabled="loading" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center"><span x-show="!loading">Simpan</span><span x-show="loading"><i data-lucide="loader-2" class="animate-spin"></i></span></button>
+                </div>
+            </form>
+        </div>
+    </div>
+    
+    <!-- [MODAL UPLOAD FOTO] -->
+    <div id="uploadFotoModal" x-show="isModalOpen === 'uploadFotoModal'" x-cloak class="modal fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="modal-content glass-panel rounded-2xl w-full max-w-md relative flex flex-col" @click.stop x-show="isModalOpen === 'uploadFotoModal'" x-transition>
+            <div class="p-6 border-b border-gray-700/50 flex justify-between items-center"><h2 class="text-2xl font-bold text-white">Ubah Foto Pegawai</h2><button @click="closeModal()" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-6 h-6"></i></button></div>
+            <div class="p-6 space-y-4">
+                <div class="aspect-[3/4] w-48 mx-auto bg-gray-900/50 rounded-lg flex items-center justify-center overflow-hidden mb-4">
+                    <template x-if="photo.preview"><img :src="photo.preview" class="w-full h-full object-cover"></template>
+                    <template x-if="!photo.preview"><i data-lucide="image" class="w-16 h-16 text-gray-500"></i></template>
+                </div>
+                <input type="file" @change="handlePhotoSelect" accept="image/png, image/jpeg" class="block w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600/50 file:text-blue-200 hover:file:bg-blue-600/80">
+                <p x-show="photo.error" x-text="photo.error" class="text-red-400 text-sm mt-2"></p>
+                <p x-show="photo.success" x-text="photo.success" class="text-green-400 text-sm mt-2"></p>
+            </div>
+            <div class="p-6 border-t border-gray-700/50 flex justify-end space-x-4">
+                <button type="button" @click="closeModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">Batal</button>
+                <button @click="handleUploadPhoto()" :disabled="loading || !photo.file" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center disabled:opacity-50">
+                     <span x-show="!loading">Upload</span><span x-show="loading"><i data-lucide="loader-2" class="animate-spin"></i></span>
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- [MODAL UPLOAD FILE DARI PERANGKAT] -->
+    <div id="uploadFileModal" x-show="isModalOpen === 'uploadFileModal'" x-cloak class="modal fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="modal-content glass-panel rounded-2xl w-full max-w-md relative flex flex-col" @click.stop x-show="isModalOpen === 'uploadFileModal'" x-transition>
+            <div class="p-6 border-b border-gray-700/50 flex justify-between items-center">
+                <h2 class="text-2xl font-bold text-white" x-text="`Unggah ${upload.key === 'SK KENAIKAN PANGKAT' ? 'SK KP' : upload.key}`"></h2>
+                <button @click="closeModal()" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="p-6 space-y-4">
+                <div>
+                     <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-file-input">Pilih File (PDF/JPG/PNG, Max 10MB)</label>
+                    <input type="file" id="uploadFileInput" @change="handleFileSelect" accept=".pdf,.jpg,.jpeg,.png" class="block w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600/50 file:text-blue-200 hover:file:bg-blue-600/80">
+                </div>
+                <p x-show="upload.error" x-text="upload.error" class="text-red-400 text-sm mt-2"></p>
+                <p x-show="upload.success" x-text="upload.success" class="text-green-400 text-sm mt-2"></p>
+            </div>
+            <div class="p-6 border-t border-gray-700/50 flex justify-end space-x-4">
+                <button type="button" @click="closeModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">Batal</button>
+                <button @click="handleUploadFile()" :disabled="loading || !upload.file" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center disabled:opacity-50">
+                     <span x-show="!loading">Upload File</span><span x-show="loading"><i data-lucide="loader-2" class="animate-spin"></i></span>
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- [MODAL KONFIGURASI UPLOAD] -->
+    <div id="uploadChoiceModal" x-show="isModalOpen === 'uploadChoiceModal'" x-cloak class="modal fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="modal-content glass-panel rounded-2xl w-full max-w-md relative flex flex-col" @click.stop x-show="isModalOpen === 'uploadChoiceModal'" x-transition>
+            <div class="p-6 border-b border-gray-700/50 flex justify-between items-center">
+                <h2 class="text-xl font-bold text-white">Konfigurasi Dokumen</h2>
+                <button @click="closeModal()" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="p-6 space-y-4">
+                 <p class="text-gray-300 font-semibold" x-text="`Dokumen: ${berkasTetap.find(b => b.key === upload.key)?.label || upload.key}`"></p>
+
+                <!-- Input Khusus SK KENAIKAN PANGKAT -->
+                <template x-if="upload.key === 'SK KENAIKAN PANGKAT'">
+                    <div class="space-y-4 border border-gray-700 rounded-lg p-3">
+                        <p class="text-sm text-yellow-400 font-semibold">SK ini akan **disimpan sebagai riwayat** dan data Pangkat/Golongan terakhir akan **diperbarui**.</p>
+                        <div>
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-pangkat-value">Pangkat/Golongan Baru</label>
+                            <select id="upload-pangkat-value" x-model="upload.newPangkat" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                                <option value="" disabled>Pilih Pangkat/Golongan</option>
+                                <template x-for="pangkat in allPangkat" :key="pangkat">
+                                    <option :value="pangkat" x-text="pangkat"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div class="relative">
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-pangkat-tmt">TMT Golongan Baru</label>
+                            <input @click="openCalendar('tmtPangkat')" readonly class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-gray-300 cursor-pointer" id="upload-pangkat-tmt" type="text" :value="formatDate(upload.newTmtPangkat)" placeholder="Pilih tanggal...">
+                        </div>
+                    </div>
+                </template>
+
+                <!-- Input Khusus SK JABATAN -->
+                <template x-if="upload.key === 'SK JABATAN'">
+                    <div class="space-y-4 border border-gray-700 rounded-lg p-3">
+                        <p class="text-sm text-yellow-400 font-semibold">SK ini akan **disimpan sebagai riwayat** dan data Jabatan terakhir akan **diperbarui**.</p>
+                         <div>
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-jabatan-value">Nama Jabatan Baru</label>
+                            <input class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white" id="upload-jabatan-value" type="text" x-model="upload.newJabatan" placeholder="Contoh: Pembimbing Kemasyarakatan Ahli Muda" required>
+                        </div>
+                        <div class="relative">
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-jabatan-tmt">TMT Jabatan Baru</label>
+                             <input @click="openCalendar('tmtJabatan')" readonly class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-gray-300 cursor-pointer" id="upload-jabatan-tmt" type="text" :value="formatDate(upload.newTmtJabatan)" placeholder="Pilih tanggal...">
+                        </div>
+                    </div>
+                </template>
+
+                 <!-- Input Khusus KGB/SKP (Tahun) -->
+                 <template x-if="upload.key === 'KGB' || upload.key === 'SKP'">
+                    <div>
+                        <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-year">Tahun Dokumen</label>
+                        <select id="upload-year" x-model="upload.year" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                            <template x-for="year in years" :key="year">
+                                <option :value="year" x-text="year"></option>
+                            </template>
+                        </select>
+                    </div>
+                </template>
+
+                <!-- Input Khusus IJAZAH (Jenjang) -->
+                 <template x-if="upload.key === 'IJAZAH'">
+                    <div>
+                        <label class="block text-gray-300 text-sm font-bold mb-2" for="upload-education">Jenjang Pendidikan</label>
+                        <select id="upload-education" x-model="upload.education" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                            <template x-for="level in educationLevels" :key="level">
+                                <option :value="level" x-text="level"></option>
+                            </template>
+                        </select>
+                    </div>
+                </template>
+
+                <!-- Input Khusus PAK -->
+                <template x-if="upload.key === 'PENETAPAN ANGKA KREDIT'">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="pak-type">Jenis PAK</label>
+                            <select id="pak-type" x-model="upload.pakType" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                                <template x-for="type in pakTypes" :key="type">
+                                    <option :value="type" x-text="type"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div x-show="upload.pakType === 'Lainnya'">
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="custom-label">Nama PAK Lainnya</label>
+                            <input type="text" x-model="upload.customLabel" placeholder="Contoh: PAK Penyesuaian" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                        </div>
+                    </div>
+                </template>
+
+                <!-- Input Khusus DOKUMEN LAIN (Label) -->
+                 <template x-if="upload.key === 'DOKUMEN LAIN'">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="other-type">Tipe Dokumen Lain</label>
+                            <select id="other-type" x-model="upload.otherType" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                                <template x-for="type in otherDocTypes" :key="type">
+                                    <option :value="type" x-text="type"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <div x-show="upload.otherType === 'Lainnya'">
+                            <label class="block text-gray-300 text-sm font-bold mb-2" for="custom-label">Nama Dokumen Khusus</label>
+                            <input type="text" x-model="upload.customLabel" placeholder="Contoh: Sertifikat Pelatihan" class="w-full py-2 px-3 rounded-lg bg-gray-800/70 border border-gray-600 text-white">
+                        </div>
+                    </div>
+                </template>
+
+                <!-- Kalender untuk TMT Pangkat/Jabatan Upload -->
+                <div x-show="calendar.isOpen && (calendar.target === 'tmtPangkat' || calendar.target === 'tmtJabatan')" @click.outside="calendar.isOpen = false" x-transition class="absolute left-0 right-0 mt-2 mx-auto w-full max-w-xs calendar-container">
+                    <div class="calendar-header"><button type="button" @click="prevMonth()" class="calendar-nav-btn">&lt;</button><span x-text="calendarDisplayMonth"></span><button type="button" @click="nextMonth()" class="calendar-nav-btn">&gt;</button></div>
+                    <div class="calendar-grid">
+                        <div class="calendar-day-name">Min</div><div class="calendar-day-name">Sen</div><div class="calendar-day-name">Sel</div><div class="calendar-day-name">Rab</div><div class="calendar-day-name">Kam</div><div class="calendar-day-name">Jum</div><div class="calendar-day-name">Sab</div>
+                        <template x-for="d in calendarDays">
+                            <div :class="{'empty': d.empty, 'calendar-day': !d.empty, 'today': d.isToday, 'selected': d.isSelected}" x-text="d.day" @click="!d.empty && selectDate(d.day)"></div>
+                        </template>
+                    </div>
+                </div>
+
+            </div>
+             <div class="p-8 border-t border-gray-700/50 flex flex-col sm:flex-row gap-4">
+                 <button @click="openModal('uploadFileModal')" class="w-full flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-6 rounded-lg flex flex-col items-center justify-center gap-2">
+                    <i data-lucide="upload-cloud" class="w-8 h-8"></i>
+                    <span>Upload dari Perangkat</span>
+                </button>
+                <button @click="createPicker()" class="w-full flex-1 g-drive-button font-bold py-4 px-6 rounded-lg flex flex-col items-center justify-center gap-2">
+                    <i data-lucide="folder-search" class="w-8 h-8"></i>
+                    <span>Pilih dari Google Drive</span>
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- [MODAL DELETE CONFIRM] -->
+    <div id="deleteFileConfirmModal" x-show="isModalOpen === 'deleteFileConfirmModal'" x-cloak class="modal fixed inset-0 bg-black bg-opacity-70 flex justify-center items-center z-50 p-4">
+        <div class="modal-content glass-panel rounded-2xl p-8 w-full max-w-md relative" @click.stop x-show="isModalOpen === 'deleteFileConfirmModal'" x-transition>
+            <h2 class="text-xl font-bold text-red-400 mb-4">Konfirmasi Hapus</h2>
+            <p class="text-gray-300 mb-6">Apakah Anda yakin ingin menghapus file <strong x-text="deleteTarget.label"></strong>? Tindakan ini tidak dapat dibatalkan.</p>
+             <p x-show="upload.error" x-text="upload.error" class="text-red-400 text-sm mb-4"></p>
+             <p x-show="upload.success" x-text="upload.success" class="text-green-400 text-sm mb-4"></p>
+            <div class="flex justify-end space-x-4">
+                <button type="button" @click="closeModal()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">Batal</button>
+                <button @click="handleDeleteFile()" :disabled="loading" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg flex items-center justify-center disabled:opacity-50">
+                    <span x-show="!loading">Ya, Hapus</span><span x-show="loading"><i data-lucide="loader-2" class="animate-spin"></i></span>
+                </button>
+            </div>
+        </div>
+    </div>
+    
+
+    <!-- Script inisialisasi background dan icon -->
+    <script>
+         document.addEventListener('DOMContentLoaded', () => {
+             lucide.createIcons();
+             const canvas = document.getElementById('bg-canvas');
+             if (canvas && typeof THREE !== 'undefined') {
+                const scene = new THREE.Scene();
+                const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+                renderer.setClearColor(0x000000, 0); 
+                function setSize() { renderer.setSize(window.innerWidth, window.innerHeight); camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); }
+                setSize(); window.addEventListener('resize', setSize);
+                const starGeometry = new THREE.BufferGeometry(); const starCount = 5000; const positions = new Float32Array(starCount * 3);
+                for (let i = 0; i < starCount * 3; i++) { positions[i] = (Math.random() - 0.5) * 2000; }
+                starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                const starMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 1.5 }); const stars = new THREE.Points(starGeometry, starMaterial);
+                scene.add(stars); camera.position.z = 5;
+                const animate = () => { requestAnimationFrame(animate); stars.rotation.x += 0.0001; stars.rotation.y += 0.0001; renderer.render(scene, camera); };
+                animate();
+            }
+         });
+    </script>
+</body>
+</html>
